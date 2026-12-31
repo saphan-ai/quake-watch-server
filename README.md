@@ -2,7 +2,7 @@
 
 **This repository shows how you build software with [Saphan Studio](https://saphan.ai/), using one small app.**
 You do not need to know anything about Saphan to read it. Every step below happened for real while this app was built, and
-everything the agents did is kept in [`fleet/`](fleet/).
+the record of that build is kept in [`fleet/`](fleet/).
 
 QuakeWatch server is a tiny server. It reads the public list of earthquakes from the US Geological Survey (USGS) and tells you
 which ones are strong enough to matter for your region. AI coding agents built it. One person, the **owner**, said what to
@@ -26,6 +26,8 @@ QUAKEWATCH_FEED_FILE=test/fixtures/usgs/recorded-2026-10-22.geojson npm start
 ```
 
 It listens on port 8080 and keeps running; stop it with Ctrl+C. Leave `QUAKEWATCH_FEED_FILE` out and it reads the live USGS feed instead.
+
+To read the feed from another address, set `QUAKEWATCH_FEED_URL` to an `http://` or `https://` URL. This is how you point the app at a local mock of the feed, for example `QUAKEWATCH_FEED_URL=http://localhost:4010/earthquakes/feed/v1.0/summary/all_day.geojson npm start`. A value that is not such a URL stops the server at start with one line saying so. If both variables are set, `QUAKEWATCH_FEED_FILE` wins: a file you name on your own disk is the more specific choice, and it needs no network.
 
 **Terminal 2.** Ask for alerts, set a threshold, ask again:
 
@@ -56,7 +58,7 @@ You tell Saphan what you want. AI agents do the work. You decide what is accepte
 - **The master** is an agent that splits your goal into small steps and runs them.
 - **The executor** is an agent that builds one step in its own copy of the code and reports back.
 - **The reviewer** is a different agent, from a different AI company. It checks the work and can say no.
-- **Everything is written down**: every step, report, review and decision, in [`fleet/`](fleet/).
+- **Everything is written down**: the orders, reviews, checks and decisions of this build are in [`fleet/`](fleet/).
 
 You can drive all of it in two ways: by talking to the master in plain words, or by clicking in Saphan's **web console**.
 The [5-minute guide](docs/SAPHAN_IN_5_MINUTES.md) has a little more.
@@ -97,8 +99,8 @@ Your decisions are written down and kept: [`fleet/decisions/`](fleet/decisions/)
 ### 3. Start the work
 
 The master turns the plan into a **train**: your goal, cut into small steps called **wagons**, each with its own test. The plan
-for this app is [`fleet/orders/TRAIN_ORDER_quakewatch-server.md`](fleet/orders/TRAIN_ORDER_quakewatch-server.md): eight wagons, from the
-API contract to this tutorial.
+for this app is [`fleet/orders/TRAIN_ORDER_quakewatch-server.md`](fleet/orders/TRAIN_ORDER_quakewatch-server.md): seven wagons, from the
+API contract to this tutorial. An eighth was added after a review.
 
 To start, you write to the master, in its session:
 
@@ -144,7 +146,7 @@ reviewers sent work back several times, for example:
 - **The store:** earthquakes before 1970 disappeared, and an impossible date like 30 February was quietly accepted. Fixed in round 3.
 - **The server:** a malformed request got a server error instead of a clear refusal, and there was no limit on how big a request could be. Fixed in the next round.
 
-Every round, every review and every fix is in [`fleet/`](fleet/), with what each one cost in the [ledger](fleet/LEDGER.md).
+The orders, reviews and checks of that build are in [`fleet/`](fleet/), and the [ledger](fleet/LEDGER.md) says what is known about the cost.
 Notes: [`fleet/howto/BEAT-6_server.md`](fleet/howto/BEAT-6_server.md), [`fleet/howto/BEAT-7_server.md`](fleet/howto/BEAT-7_server.md).
 
 ### 8. Done
@@ -153,7 +155,7 @@ When the last review accepted, the owner accepted the last wagon: **every change
 and the agents never merge on their own. Then a **tester**, an agent that uses the result like a stranger would, followed this
 README from the top. Its five complaints about the first version are why this page looks as it does.
 
-The server ended with 84 tests and a contract that describes every answer it gives. The [ledger](fleet/LEDGER.md) lists each wagon
+The tutorial build ended with 84 tests. This version has 98; the one that reads the live USGS feed is skipped unless you ask for it. The contract describes every answer the server gives. The [ledger](fleet/LEDGER.md) lists each wagon
 with its rounds, its reviews and the AI model that did the work.
 
 ## What comes next
@@ -165,7 +167,7 @@ iPhone app and a Docker image. More in [what comes next](docs/WHAT_COMES_NEXT.md
 
 - [`docs/RUN_IT.md`](docs/RUN_IT.md): run the server and try every call.
 - [`docs/SAPHAN_IN_5_MINUTES.md`](docs/SAPHAN_IN_5_MINUTES.md): the words you will meet, explained.
-- [`fleet/`](fleet/): every order, report, review and decision behind this code, and [`fleet/preparation/`](fleet/preparation/), the advisor's plan.
+- [`fleet/`](fleet/): the orders, reviews, checks and decisions of the build, and [`fleet/preparation/`](fleet/preparation/), the advisor's plan.
 - [saphan.ai](https://saphan.ai/) and [docs.saphan.ai](https://docs.saphan.ai/docs): the product and its documentation.
 
 Licence: the code is [Apache-2.0](LICENSE); the guide and the build record (the Markdown pages, `docs/` and `fleet/`) are

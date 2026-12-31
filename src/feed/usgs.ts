@@ -24,11 +24,18 @@ export async function fetchQuakes(options: FeedOptions = {}): Promise<FeedResult
   const sleep = options.sleep ?? realSleep
 
   for (let attempt = 1; ; attempt++) {
-    const res = await doFetch(url)
+    let res: Response
+    try {
+      res = await doFetch(url)
+    } catch (err) {
+      // Wrap the rejection with the address that was tried, so a log line
+      // about a failed fetch always names it (DNS, connection failure, ...).
+      throw new Error(`fetch ${url} failed: ${err instanceof Error ? err.message : err}`)
+    }
     if (res.ok) return parseFeed(await res.json())
     const retryable = res.status === 429 || res.status >= 500
     if (!retryable || attempt === MAX_TRIES) {
-      throw new Error(`USGS feed failed: HTTP ${res.status} after ${attempt} ${attempt === 1 ? 'try' : 'tries'}`)
+      throw new Error(`feed ${url} failed: HTTP ${res.status} after ${attempt} ${attempt === 1 ? 'try' : 'tries'}`)
     }
     await sleep(1000 * 2 ** (attempt - 1)) // 1s, then 2s
   }
@@ -37,7 +44,7 @@ export async function fetchQuakes(options: FeedOptions = {}): Promise<FeedResult
 // Turns the GeoJSON body into quakes.
 // A malformed feature is skipped and counted; a duplicate id keeps the first one.
 export function parseFeed(body: any): FeedResult {
-  if (!Array.isArray(body?.features)) throw new Error('USGS feed is not a GeoJSON feature collection')
+  if (!Array.isArray(body?.features)) throw new Error('feed is not a GeoJSON feature collection')
   const byId = new Map<string, Quake>()
   let skipped = 0
   for (const feature of body.features) {

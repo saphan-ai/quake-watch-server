@@ -2,6 +2,7 @@
 // with the test runner's mock timers, so nothing sleeps. The HTTP server is a stand-in that records its calls, so
 // no port is opened.
 import { test, mock } from 'node:test'
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import * as server from '../src/server.ts'
 import { openStore, type Store } from '../src/store/index.ts'
@@ -56,6 +57,32 @@ test('close() stops the listener, clears the refresh timer and closes the store'
     await new Promise((resolve) => setImmediate(resolve))
     assert.equal(counts.upserts, 2, 'the timer does not fire after close')
   } finally {
+    mock.timers.reset()
+  }
+})
+
+test('start() reads the feed from the feedUrl it is given, at start and on every refresh', async () => {
+  mock.timers.enable({ apis: ['setInterval'] })
+  const realFetch = globalThis.fetch
+  const asked: string[] = []
+  const body = readFileSync(fixture, 'utf8')
+  globalThis.fetch = (async (input: any) => {
+    asked.push(String(input))
+    return new Response(body, { status: 200 })
+  }) as typeof fetch
+  try {
+    const { store } = countingStore()
+    const http = fakeHttpServer()
+    const running = await (server as any).start(store, {
+      port: 0, feedUrl: 'http://localhost:4010/feed.geojson', refreshSeconds: 60, makeServer: () => http.fake,
+    })
+    assert.deepEqual(asked, ['http://localhost:4010/feed.geojson'], 'the first read')
+    mock.timers.tick(60_000)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.deepEqual(asked, ['http://localhost:4010/feed.geojson', 'http://localhost:4010/feed.geojson'], 'the timer read')
+    await running.close()
+  } finally {
+    globalThis.fetch = realFetch
     mock.timers.reset()
   }
 })

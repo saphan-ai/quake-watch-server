@@ -2,7 +2,7 @@
 // Run it with `npm start`. Settings come from environment variables, listed at the bottom of this file.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { readFileSync } from 'node:fs'
-import { fetchQuakes, parseFeed } from './feed/usgs.ts'
+import { fetchQuakes, parseFeed, type FeedOptions } from './feed/usgs.ts'
 import { isRegion, openStore, regions, toStoredTime, type Region, type Store } from './store/index.ts'
 import type { Quake } from './quake.ts'
 
@@ -161,17 +161,51 @@ export function handler(store: Store): (req: IncomingMessage, res: ServerRespons
   }
 }
 
-// Reads the feed (a file if QUAKEWATCH_FEED_FILE is set, else the USGS URL) into the store.
+// Checks QUAKEWATCH_FEED_URL. Unset or empty means "use the USGS URL" (undefined); an http or https URL is
+// returned as it is; anything else throws one clear line, so a typo is never silently ignored.
+export function feedUrl(value: string | undefined): string | undefined {
+  if (!value) return undefined
+  // A control character in the address is refused before the URL is parsed:
+  // new URL normalizes some of them away and feedUrl must never hand back an
+  // address that could break a log line or reach a fetch.
+  if (/[\p{Cc}]/u.test(value)) {
+    throw new Error(`QUAKEWATCH_FEED_URL must be an http:// or https:// address, got "${value.replaceAll(/[\p{Cc}\s]+/gu, ' ')}"`)
+  }
+  // Only an explicit http:// or https:// scheme prefix is accepted: new URL()
+  // canonicalises "http:foo", "https:example.com" and "http:/example.com" into
+  // http:/https: URLs, so checking only the protocol admits addresses that
+  // never had the documented form. The value must also parse, so "http://"
+  // alone is refused too.
+  if (!/^https?:\/\//i.test(value)) {
+    throw new Error(`QUAKEWATCH_FEED_URL must be an http:// or https:// address, got "${value.replaceAll(/[\p{Cc}\s]+/gu, ' ')}"`)
+  }
+  try {
+    new URL(value) // must parse; validation only, the original value is returned
+  } catch {
+    throw new Error(`QUAKEWATCH_FEED_URL must be an http:// or https:// address, got "${value.replaceAll(/[\p{Cc}\s]+/gu, ' ')}"`)
+  }
+  return value
+}
+
+// Reads the feed into the store: from a file if QUAKEWATCH_FEED_FILE is set (it wins over everything else),
+// else from the URL in QUAKEWATCH_FEED_URL, else from the USGS URL.
+// One feed failure line, whatever the address or the fetch error carries:
+// every control character, line separator and paragraph separator becomes a
+// space, so the log line can never wrap, whatever the address or the error.
+function oneLine(message: unknown): string {
+  return String(message).replace(/[\p{Cc}\u2028\u2029]/gu, ' ')
+}
+
 // A failure is logged in one line and never stops the server.
-export async function refresh(store: Store, feedFile?: string): Promise<void> {
+export async function refresh(store: Store, feedFile?: string, feed: FeedOptions = {}): Promise<void> {
   try {
     const { quakes, skipped } = feedFile
       ? parseFeed(JSON.parse(readFileSync(feedFile, 'utf8')))
-      : await fetchQuakes()
+      : await fetchQuakes(feed)
     store.upsertEvents(quakes)
     console.log(`feed: ${quakes.length} events stored, ${skipped} skipped`)
   } catch (err) {
-    console.error(`feed: refresh failed: ${err instanceof Error ? err.message : err}`)
+    console.error(`feed: refresh failed: ${oneLine(err instanceof Error ? err.message : err)}`)
   }
 }
 
@@ -188,13 +222,16 @@ export async function start(
     port: number
     host?: string
     feedFile?: string
+    /** Fetch the feed from here instead of the USGS URL (ignored when feedFile is set). */
+    feedUrl?: string
     refreshSeconds: number
     /** Makes the HTTP server; tests pass a stand-in where the sandbox lets no one listen. */
     makeServer?: (listener: ReturnType<typeof handler>) => Server
   },
 ): Promise<Running> {
-  await refresh(store, options.feedFile)
-  const timer = setInterval(() => void refresh(store, options.feedFile), options.refreshSeconds * 1000)
+  const feed = { url: options.feedUrl }
+  await refresh(store, options.feedFile, feed)
+  const timer = setInterval(() => void refresh(store, options.feedFile, feed), options.refreshSeconds * 1000)
   const server = (options.makeServer ?? createServer)(handler(store))
   try {
     await new Promise<void>((resolve, reject) => {
@@ -219,11 +256,23 @@ export async function start(
 }
 
 async function main(): Promise<void> {
+  let url: string | undefined
+  // A feed file wins over everything else: with one set, an invalid
+  // QUAKEWATCH_FEED_URL must not keep the server from starting.
+  if (!process.env.QUAKEWATCH_FEED_FILE) {
+    try {
+      url = feedUrl(process.env.QUAKEWATCH_FEED_URL)
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : err)
+      process.exit(1)
+    }
+  }
   const store = openStore(process.env.QUAKEWATCH_DB ?? './quakewatch.db')
   const port = Number(process.env.PORT ?? 8080)
   const running = await start(store, {
     port,
     feedFile: process.env.QUAKEWATCH_FEED_FILE,
+    feedUrl: url,
     refreshSeconds: Number(process.env.QUAKEWATCH_REFRESH_SECONDS ?? 300),
   })
   console.log(`QuakeWatch listening on http://localhost:${port}`)
@@ -235,6 +284,8 @@ async function main(): Promise<void> {
 // Settings (all optional):
 //   PORT                         default 8080
 //   QUAKEWATCH_DB                default ./quakewatch.db
-//   QUAKEWATCH_FEED_FILE         read this GeoJSON file instead of the USGS feed
+//   QUAKEWATCH_FEED_FILE         read this GeoJSON file instead of the USGS feed (wins over QUAKEWATCH_FEED_URL)
+//   QUAKEWATCH_FEED_URL          fetch the feed from this http(s) address instead of the USGS URL; point it at a
+//                                local mock of the feed, e.g. http://localhost:4010/earthquakes/feed/v1.0/summary/all_day.geojson
 //   QUAKEWATCH_REFRESH_SECONDS   default 300
 if (process.argv[1] === import.meta.filename) await main()

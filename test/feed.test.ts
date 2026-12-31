@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { fetchQuakes, parseFeed } from '../src/feed/usgs.ts'
+import { fetchQuakes, parseFeed, USGS_URL } from '../src/feed/usgs.ts'
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/usgs/${name}.geojson`, import.meta.url), 'utf8')
 
@@ -104,20 +104,20 @@ test('HTTP 503 three times ends in one clear error', async () => {
   const { fake, calls } = fakeFetch({ status: 503 })
   await assert.rejects(
     fetchQuakes({ fetch: fake, sleep: noSleep }),
-    { message: 'USGS feed failed: HTTP 503 after 3 tries' },
+    { message: `feed ${USGS_URL} failed: HTTP 503 after 3 tries` },
   )
   assert.equal(calls.count, 3)
 })
 
 test('HTTP 404 is not retried', async () => {
   const { fake, calls } = fakeFetch({ status: 404 })
-  await assert.rejects(fetchQuakes({ fetch: fake, sleep: noSleep }), { message: 'USGS feed failed: HTTP 404 after 1 try' })
+  await assert.rejects(fetchQuakes({ fetch: fake, sleep: noSleep }), { message: `feed ${USGS_URL} failed: HTTP 404 after 1 try` })
   assert.equal(calls.count, 1)
 })
 
 test('a body that is not a feed is one clear error', async () => {
   const { fake } = fakeFetch({ status: 200, body: '{"hello":1}' })
-  await assert.rejects(fetchQuakes({ fetch: fake, sleep: noSleep }), { message: 'USGS feed is not a GeoJSON feature collection' })
+  await assert.rejects(fetchQuakes({ fetch: fake, sleep: noSleep }), { message: 'feed is not a GeoJSON feature collection' })
 })
 
 // The one test that talks to the real USGS. Run it with: QUAKEWATCH_LIVE=1 npm test
@@ -130,4 +130,12 @@ test('live: the real USGS feed reads into quakes', { skip: process.env.QUAKEWATC
     assert.ok(!Number.isNaN(Date.parse(q.time)))
     assert.equal(typeof q.magnitude, 'number')
   }
+})
+
+test('a failure names the address it fetched', async () => {
+  const { fake } = fakeFetch({ status: 404 })
+  await assert.rejects(
+    fetchQuakes({ url: 'http://localhost:4010/feed.geojson', fetch: fake, sleep: noSleep }),
+    { message: 'feed http://localhost:4010/feed.geojson failed: HTTP 404 after 1 try' },
+  )
 })

@@ -7,7 +7,8 @@ import { readFileSync } from 'node:fs'
 import { Readable } from 'node:stream'
 import Ajv2020 from 'ajv/dist/2020.js'
 import { parse } from 'yaml'
-import { DEFAULT_THRESHOLD, handler, refresh } from '../src/server.ts'
+import { DEFAULT_THRESHOLD, feedUrl, handler, refresh } from '../src/server.ts'
+import { USGS_URL } from '../src/feed/usgs.ts'
 import { openStore, type Store } from '../src/store/index.ts'
 
 const spec = parse(readFileSync(new URL('../docs/api/openapi.yaml', import.meta.url), 'utf8'))
@@ -273,9 +274,120 @@ test('refresh: a missing feed file is logged and does not throw', async () => {
   assert.equal(store.countEvents(), 0)
 })
 
+// A stand-in fetch that records the address it was asked for and answers with the recorded fixture.
+function recordingFetch(): { asked: string[]; fetch: typeof fetch } {
+  const asked: string[] = []
+  const body = readFileSync(fixture, 'utf8')
+  const fake = async (input: any) => {
+    asked.push(String(input))
+    return new Response(body, { status: 200 })
+  }
+  return { asked, fetch: fake as typeof fetch }
+}
+
+test('refresh: with a feed URL set it fetches that URL', async () => {
+  const store = openStore(':memory:')
+  const { asked, fetch } = recordingFetch()
+  await refresh(store, undefined, { url: 'http://localhost:4010/feed.geojson', fetch })
+  assert.deepEqual(asked, ['http://localhost:4010/feed.geojson'])
+  assert.equal(store.countEvents(), 3)
+})
+
+test('refresh: with no feed URL the USGS URL is used', async () => {
+  const store = openStore(':memory:')
+  const { asked, fetch } = recordingFetch()
+  await refresh(store, undefined, { fetch })
+  assert.deepEqual(asked, [USGS_URL])
+})
+
+test('refresh: the feed file wins over the feed URL', async () => {
+  const store = openStore(':memory:')
+  const { asked, fetch } = recordingFetch()
+  await refresh(store, fixture, { url: 'http://localhost:4010/feed.geojson', fetch })
+  assert.deepEqual(asked, [])
+  assert.equal(store.countEvents(), 3)
+})
+
+test('refresh: a rejected fetch logs the address it tried', async () => {
+  const store = openStore(':memory:')
+  const lines: string[] = []
+  const realError = console.error
+  console.error = (message: unknown) => lines.push(String(message))
+  try {
+    const failing = (async () => {
+      throw new TypeError('fetch failed')
+    }) as typeof fetch
+    await refresh(store, undefined, { url: 'http://localhost:4010/feed.geojson', fetch: failing })
+    await refresh(store, undefined, { fetch: failing }) // the USGS URL
+  } finally {
+    console.error = realError
+  }
+  assert.equal(lines.length, 2, `expected two log lines, got: ${lines.join(' | ')}`)
+  assert.ok(lines[0].includes('http://localhost:4010/feed.geojson'), lines[0])
+  assert.ok(lines[1].includes(USGS_URL), lines[1])
+})
+
+test('refresh: a failure for an address carrying U+2028 is logged on one line and still names it', async () => {
+  const store = openStore(':memory:')
+  const lines: string[] = []
+  const realError = console.error
+  console.error = (message: unknown) => lines.push(String(message))
+  try {
+    const failing = (async () => {
+      throw new TypeError('fetch failed')
+    }) as typeof fetch
+    await refresh(store, undefined, { url: 'http://example.com/\u2028/feed', fetch: failing })
+    assert.equal(lines.length, 1, `expected one log line, got: ${lines.join(' | ')}`)
+    assert.ok(lines[0].includes('http://example.com'), lines[0])
+    assert.ok(!/[\r\n\u2028\u2029]/.test(lines[0]), `line carries a separator: ${JSON.stringify(lines[0])}`)
+  } finally {
+    console.error = realError
+  }
+})
+
+test('refresh: a fetch rejection carrying a multiline message is logged on one line', async () => {
+  const store = openStore(':memory:')
+  const lines: string[] = []
+  const realError = console.error
+  console.error = (message: unknown) => lines.push(String(message))
+  try {
+    const failing = (async () => {
+      throw new Error('fetch failed\nDNS lookup failed\n')
+    }) as typeof fetch
+    await refresh(store, undefined, { url: 'http://localhost:4010/feed.geojson', fetch: failing })
+    assert.equal(lines.length, 1, `expected one log line, got: ${lines.join(' | ')}`)
+    assert.ok(lines[0].includes('http://localhost:4010/feed.geojson'), lines[0])
+    assert.ok(!/[\r\n\u2028\u2029]/.test(lines[0]), `line carries a separator: ${JSON.stringify(lines[0])}`)
+  } finally {
+    console.error = realError
+  }
+})
+
+test('feedUrl: unset or empty means the default, an http(s) URL is kept, anything else is refused in one line', () => {
+  assert.equal(feedUrl(undefined), undefined)
+  assert.equal(feedUrl(''), undefined)
+  assert.equal(feedUrl('http://localhost:4010/feed.geojson'), 'http://localhost:4010/feed.geojson')
+  for (const bad of ['http:foo', 'https:example.com', 'http:/example.com', 'not a url', 'localhost:4010/feed', 'ftp://example.org/feed']) {
+    assert.throws(() => feedUrl(bad), (err: Error) => {
+      assert.match(err.message, /^QUAKEWATCH_FEED_URL /)
+      assert.ok(!err.message.includes('\n'))
+      return true
+    }, bad)
+  }
+})
+
 test('refresh: the same feed twice stores each event once', async () => {
   const store = openStore(':memory:')
   await refresh(store, fixture)
   await refresh(store, fixture)
   assert.equal(store.countEvents(), 3)
+})
+
+test('feedUrl: the refusal echoes the value without any control character', () => {
+  const bad = 'ftp://x\u001b[31m\u0000\u0007\u007f\u009b end'
+  assert.throws(() => feedUrl(bad), (err: Error) => {
+    assert.match(err.message, /^QUAKEWATCH_FEED_URL /)
+    assert.ok(!/\p{Cc}/u.test(err.message), JSON.stringify(err.message))
+    return true
+  })
 })
